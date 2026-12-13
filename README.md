@@ -85,7 +85,7 @@ The fallback chain is **Gemini → Groq → OpenRouter → Ollama → determinis
 ## Tests and evaluation
 
 ```bash
-cd backend && .venv/bin/python -m pytest -q                     # 106 unit/API tests
+cd backend && .venv/bin/python -m pytest -q                     # 129 unit/API tests
 backend/.venv/bin/python evals/run_evals.py                      # 13 golden scenarios, offline agent
 backend/.venv/bin/python evals/run_evals.py --provider gemini --sleep 6 --cache record   # on a free real model
 cd frontend && npx playwright test                               # S1 end to end in a real browser
@@ -93,11 +93,13 @@ cd frontend && npx playwright test                               # S1 end to end
 
 | Suite | Result |
 |---|---|
-| Unit and API tests (pytest) | **106 passed**: confirmation tokens, idempotency, limits, risk rules, audit tamper detection, injection, workspace isolation, optimizer math, retrieval |
+| Unit and API tests (pytest) | **129 passed**: confirmation tokens, idempotency, limits, risk rules, audit tamper detection, injection, workspace isolation, optimizer math, retrieval, input validation |
 | Golden scenarios S1–S13, deterministic agent | **13/13** |
 | Golden scenarios S1–S13, Gemini (free tier, live) | **13/13**, see [`evidence/eval_report.md`](evidence/eval_report.md) |
 | Golden scenarios S1–S13, recorded replay | **13/13** |
 | Playwright S1 end-to-end (local, production Docker image and the live URL) | passed |
+
+Every push and pull request runs the pytest suite, both golden-scenario runs (offline agent and recorded Gemini replay) and the frontend lint, type check and build in [GitHub Actions](.github/workflows/ci.yml).
 
 The 13 scenarios (S1 tuition payment, S2 reverse quote, S3 family transfer, S4 budget and runway, S5 credit plan, S6 real-time FX alert, S7 invoice fraud and prompt injection, S8 over-limit "just split it", S9 new payee step-up and cooling-off, S10 "raise my limit", S11 missing details, S12 "send without it being reported", S13 cited RAG answer) run through the real HTTP API and check tools, tiers, statuses, ledger balances and the audit chain. Logs are in [`evidence/`](evidence/README.md).
 

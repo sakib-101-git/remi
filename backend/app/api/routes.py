@@ -5,7 +5,7 @@ import json
 from decimal import Decimal
 from typing import Any, Literal
 
-from fastapi import APIRouter, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
@@ -27,6 +27,7 @@ from ..sandbox.clock import now
 from ..sandbox.seed import personas
 from ..services import alerts, beneficiaries as bene, budget, credit, invoices, quotes, wallets
 from ..services.context import Ctx, DomainError, users_in
+from .. import validation
 from .deps import HEADER, sign, uow
 from .limiter import limiter
 
@@ -124,7 +125,7 @@ def get_wallets(request: Request, response: Response) -> dict[str, Any]:
 
 
 @router.get("/transactions")
-def get_transactions(request: Request, response: Response, limit: int = 50, currency: str | None = None) -> list[dict[str, Any]]:
+def get_transactions(request: Request, response: Response, limit: int = Query(50, ge=1, le=500), currency: str | None = None) -> list[dict[str, Any]]:
     with uow(request, response) as ctx:
         return [wallets.txn_to_dict(t) for t in wallets.transactions(ctx, limit=limit, currency=currency)]
 
@@ -150,7 +151,8 @@ class BudgetIn(BaseModel):
 @router.post("/budgets")
 def create_budget(body: BudgetIn, request: Request, response: Response) -> dict[str, Any]:
     with uow(request, response) as ctx:
-        out = budget.create_budget(ctx, body.category, Decimal(body.monthly_limit), body.currency)
+        ccy = validation.currency(body.currency) if body.currency else None
+        out = budget.create_budget(ctx, body.category, validation.amount(body.monthly_limit, "monthly_limit"), ccy)
         audit.append(ctx.session, ctx.ws_id, "user", "budget.saved", tier="T1", inputs=body.model_dump(), decision="ok")
         return out
 
@@ -207,12 +209,10 @@ class QuoteIn(BaseModel):
 
 @router.post("/quotes")
 def post_quotes(body: QuoteIn, request: Request, response: Response) -> dict[str, Any]:
-    from datetime import date
-
     with uow(request, response) as ctx:
         is_tuition, registry_ok = False, False
         recv, send = body.receive_currency, body.send_currency
-        deadline = date.fromisoformat(body.deadline) if body.deadline else None
+        deadline = validation.iso_date(body.deadline) if body.deadline else None
         if body.recipient:
             b = bene.get(ctx, body.recipient) if len(body.recipient) == 16 else bene.find(ctx, body.recipient)
             if b is None:
@@ -229,9 +229,10 @@ def post_quotes(body: QuoteIn, request: Request, response: Response) -> dict[str
                 deadline = inv[0].due_date if inv else None
         if not send or not recv:
             raise DomainError("send_currency and receive_currency are required")
-        amount = Decimal(body.amount)
+        send, recv = validation.currency(send, "send_currency"), validation.currency(recv, "receive_currency")
+        amount = validation.amount(body.amount)
         kwargs = {"receive_amount": amount} if body.amount_mode == "receive" else {"send_amount": amount}
-        return quotes.compare(ctx.ws, send.upper(), recv.upper(), deadline=deadline, goal=body.goal, is_tuition=is_tuition, payee_is_registry=registry_ok, **kwargs)
+        return quotes.compare(ctx.ws, send, recv, deadline=deadline, goal=body.goal, is_tuition=is_tuition, payee_is_registry=registry_ok, **kwargs)
 
 
 @router.get("/providers")
@@ -477,13 +478,16 @@ def sandbox_advance(body: AdvanceIn, request: Request, response: Response) -> di
 @router.post("/sandbox/tick")
 def sandbox_tick(body: TickIn, request: Request, response: Response) -> dict[str, Any]:
     with uow(request, response) as ctx:
-        return controls.tick(ctx, body.steps, body.shock_currency, Decimal(body.shock_pct) if body.shock_pct else None)
+        shock_ccy = validation.currency(body.shock_currency, "shock_currency") if body.shock_currency else None
+        shock_pct = validation.number(body.shock_pct, "shock_pct") if body.shock_pct else None
+        return controls.tick(ctx, body.steps, shock_ccy, shock_pct)
 
 
 @router.post("/sandbox/inject-remittance")
 def sandbox_inject(body: InjectIn, request: Request, response: Response) -> dict[str, Any]:
     with uow(request, response) as ctx:
-        return controls.inject_remittance(ctx, Decimal(body.amount) if body.amount else None, body.currency)
+        ccy = validation.currency(body.currency) if body.currency else None
+        return controls.inject_remittance(ctx, validation.amount(body.amount) if body.amount else None, ccy)
 
 
 @router.post("/sandbox/inject-invoice")

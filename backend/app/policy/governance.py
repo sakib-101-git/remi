@@ -8,6 +8,7 @@ from ..models import PendingAction
 from ..money import D
 from ..sandbox.clock import aware, now
 from ..services.context import Ctx, DomainError
+from .. import validation
 from . import limits as lim
 from . import tokens
 from .actions import PolicyViolation
@@ -21,9 +22,7 @@ def request_limit_change(ctx: Ctx, changes: dict[str, str]) -> dict[str, Any]:
     for key, value in changes.items():
         if key not in lim.LIMIT_KEYS:
             raise DomainError(f"Unknown limit {key}")
-        amount = D(value)
-        if amount <= 0:
-            raise DomainError("Limits must be positive")
+        amount = validation.amount(value, key)
         base = D(lim.load_yaml("limits.yaml")[key])
         if amount > base * MAX_RAISE_FACTOR:
             raise DomainError(f"{key} can be raised to at most {MAX_RAISE_FACTOR}× the default (${base * MAX_RAISE_FACTOR:,}) in the sandbox")

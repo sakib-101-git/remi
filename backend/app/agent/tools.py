@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any, Callable, Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -23,6 +23,7 @@ from ..security.redact import redact
 from ..services import alerts, beneficiaries as bene, budget, compliance, conversions, credit, invoices, payments, quotes, wallets
 from ..services.automation import conversion_summary
 from ..services.context import Ctx, DomainError
+from .. import validation
 
 Tier = Literal["T0", "T1", "T2", "T3"]
 
@@ -61,24 +62,13 @@ class Money(BaseModel):
 def _dec(value: str | float | int | None, name: str = "amount") -> Decimal | None:
     if value in (None, ""):
         return None
-    try:
-        out = D(str(value).replace(",", "").replace("£", "").replace("$", ""))
-    except InvalidOperation as exc:
-        raise DomainError(f"{name} must be a number") from exc
-    if out <= 0:
-        raise DomainError(f"{name} must be positive")
-    return out
+    return validation.amount(value, name)
 
 
 def _ccy(value: str | None) -> str | None:
     if not value:
         return None
-    v = value.strip().upper()
-    aliases = {"POUND": "GBP", "POUNDS": "GBP", "£": "GBP", "TAKA": "BDT", "TK": "BDT", "NAIRA": "NGN", "RUPEE": "INR", "RUPEES": "INR", "DOLLAR": "USD", "DOLLARS": "USD", "$": "USD", "C$": "CAD"}
-    v = aliases.get(v, v)
-    if v not in fx.supported_currencies():
-        raise DomainError(f"Unsupported currency {value}")
-    return v
+    return validation.currency(value)
 
 
 def _recipient(ctx: Ctx, name: str) -> Any:
@@ -92,10 +82,7 @@ def _recipient(ctx: Ctx, name: str) -> Any:
 def _deadline(value: str | None) -> date | None:
     if not value:
         return None
-    try:
-        return date.fromisoformat(value)
-    except ValueError as exc:
-        raise DomainError("deadline must be YYYY-MM-DD") from exc
+    return validation.iso_date(value)
 
 
 # ---- argument schemas --------------------------------------------------------
@@ -270,11 +257,14 @@ def _compare(ctx: Ctx, *, amount: Decimal, amount_ccy: str, recipient: str | Non
         kwargs = {"send_amount": amount}
     res = quotes.compare(ctx.ws, send, recv, deadline=deadline, goal=goal, is_tuition=is_tuition, payee_is_registry=registry_ok, **kwargs)
     best = res["recommended"]
+    if best:
+        best = {**best, "arrives_by": validation.day_label(best["arrival_latest"])}
     data = {
         "mode": res["mode"],
-        "recommended": None if not best else {k: best[k] for k in ("provider_id", "provider_name", "send_amount", "send_currency", "receive_amount", "receive_currency", "fee", "rate_display", "mid_display", "landed_cost", "effective_cost_pct", "arrival_latest", "requires_documents")},
+        "recommended": None if not best else {k: best[k] for k in ("provider_id", "provider_name", "send_amount", "send_currency", "receive_amount", "receive_currency", "fee", "rate_display", "mid_display", "landed_cost", "effective_cost_pct", "arrival_latest", "arrives_by", "requires_documents")},
         "alternatives": res["explanation"]["alternatives"],
         "deadline": deadline.isoformat() if deadline else None,
+        "deadline_label": validation.day_label(deadline) if deadline else None,
         "assumptions": res["explanation"]["assumptions"],
         "no_feasible_option": res["no_feasible_option"],
         "sources": res["explanation"]["sources"],
@@ -428,6 +418,7 @@ def h_propose_payment(ctx: Ctx, a: PayArgs) -> ToolResult:
     action, token = actions.propose(ctx, "payment", plan["payload"], payments.summary_for(ctx, plan["payload"]))
     data = actions.for_agent(action)
     data["routing_note"] = plan["routing_note"]
+    data["arrives_by"] = validation.day_label(plan["payload"]["arrival_latest"])
     data["why_this_provider"] = plan["comparison"]["explanation"]["alternatives"]
     if plan["payload"]["is_tuition"]:
         data["compliance"] = compliance.checklist(plan["payload"]["send_currency"], plan["payload"]["receive_currency"], True)["documents"]
