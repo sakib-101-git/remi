@@ -128,7 +128,10 @@ if (FRONTEND_DIST / "index.html").is_file():
         app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
 
     @app.get("/{path:path}", include_in_schema=False)
-    def spa(path: str) -> FileResponse:
+    def spa(path: str) -> Any:
+        if path == "api" or path.startswith("api/"):
+            # An unknown API path must fail loudly as JSON, not quietly return the web page with 200.
+            return JSONResponse({"error": "Not found"}, status_code=404)
         target = (FRONTEND_DIST / path).resolve()
         if path and target.is_file() and FRONTEND_DIST.resolve() in target.parents:
             return FileResponse(target)

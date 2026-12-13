@@ -33,7 +33,8 @@ export function useCountUp(target: number, ms = 700): number {
     const start = performance.now();
     let raf = 0;
     const step = (t: number) => {
-      const p = Math.min(1, (t - start) / ms);
+      // rAF can pass a frame time from just before `start`; clamp so the number never dips below zero.
+      const p = Math.min(1, Math.max(0, (t - start) / ms));
       setValue(target * (1 - Math.pow(1 - p, 3)));
       if (p < 1) raf = requestAnimationFrame(step);
     };

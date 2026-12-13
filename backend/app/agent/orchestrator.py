@@ -17,6 +17,7 @@ from ..sandbox.clock import today
 from ..security import injection
 from ..security.redact import redact_text
 from ..services.context import Ctx
+from .. import validation
 from . import guardrails, prompts, tools
 from .llm import ChatResult, FallbackChain, ProviderError, ToolCall, build_chain
 from .mock import MockAgent
@@ -136,7 +137,8 @@ def run_turn(ctx: Ctx, text: str, *, attachment: str | None = None, emit: Emit |
     groups = classify_groups(text, bool(attachment))
     schemas = tools.schemas_for(groups)
     allowed = {s["function"]["name"] for s in schemas}
-    system = prompts.build_system(ctx.user, today(ctx.ws).isoformat())
+    d = today(ctx.ws)
+    system = prompts.build_system(ctx.user, f"{validation.day_label(d)} {d.year} ({d.isoformat()})")
     if summary:
         system += "\n" + summary
     if guardrails.is_speculation(text):
